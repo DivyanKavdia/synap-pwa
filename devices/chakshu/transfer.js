@@ -135,6 +135,8 @@
       if (total !== this.total || offset < this.offset || offset > total || size > total - offset)
         throw Error('Camera transfer changed. Retry the import.');
       if (kind === 2 && !size) {
+        for (const [start, bytes] of this.chunks)
+          if (this.sdWindow && start + bytes.length > offset) throw Error('SD window ended before received data.');
         this.endOffset = offset;
         this.ended = true;
         return true;
@@ -404,7 +406,7 @@
       const id = nextRequestId(this.context),
         window = new MediaWindow(id, offset, total, fast ? 12 : 8, Boolean(path), compressed);
       let timer, finish, fail;
-      let commandMs = 0, notificationWaitMs = 0, prefetched = false;
+      let commandMs = 0, notificationWaitMs = 0, repairMs = 0, repairedPackets = 0, prefetched = false;
       const done = new Promise((resolve, reject) => {
         finish = resolve;
         fail = reject;
@@ -452,24 +454,32 @@
         // Recover at most two isolated lost packets without throwing away
         // later received chunks or reducing the connection's established pace.
         // Opcode4 is the existing explicit-path, read-only single-packet read.
-        if (this.fasterPcmRamp && compact && window.ended &&
-            Number.isInteger(window.endOffset) && window.endOffset > offset &&
-            credits - window.chunks.size > 0 && credits - window.chunks.size <= 2) {
+        // A final partial window grants fewer than `credits` packets. Count
+        // missing BYTES in its known range, not unused credits. If END itself
+        // was lost, later received offsets can still bound an interior gap.
+        const knownEnd = window.endOffset ?? Math.max(offset,
+          ...Array.from(window.chunks, ([start, bytes]) => start + bytes.length));
+        const missingBytes = knownEnd - offset -
+          Array.from(window.chunks.values()).reduce((sum, bytes) => sum + bytes.length, 0);
+        if (this.fasterPcmRamp && compact && missingBytes > 0 && missingBytes <= 960) {
+          const repairStarted = Date.now();
           for (let retry = 0; retry < 2; retry++) {
             const gap = window.contiguous().next;
-            if (gap >= window.endOffset) break;
+            if (gap >= knownEnd) break;
             const reply = await this._request(4, gap, path, signal);
-            const nextReceived = Math.min(window.endOffset,
+            const nextReceived = Math.min(knownEnd,
               ...Array.from(window.chunks.keys()).filter(start => start > gap));
             if (reply.total !== total || reply.offset !== gap || !reply.bytes.length ||
                 reply.bytes.length > nextReceived - gap)
               throw Error('SD gap recovery changed. Original retained.');
             window.chunks.set(gap, reply.bytes.slice());
+            repairedPackets++;
           }
+          repairMs = Date.now() - repairStarted;
         }
         const result = window.contiguous();
         if (fast) {
-          const complete = (window.ended || window.creditComplete(credits)) &&
+          const complete = ((window.ended && (!this.fasterPcmRamp || result.next === window.endOffset)) || window.creditComplete(credits)) &&
             result.parts.length === window.chunks.size;
           const short = result.next < total && result.parts.length < credits;
           // Missing offsets immediately restore 15ms; three consecutive
@@ -478,7 +488,7 @@
             result.next < total, adaptive);
           // Keep Bluefy's main thread responsive; log at 256 KiB boundaries
           // or on recovery instead of one diagnostic for every 4–10 KiB.
-          if (!complete || short || Math.floor(offset / 262144) !== Math.floor(result.next / 262144))
+          if (!complete || short || repairedPackets || Math.floor(offset / 262144) !== Math.floor(result.next / 262144))
             root.dispatchEvent?.(new CustomEvent('synap-capture-diagnostic', {
               detail: { operation: adaptive ? 31 : 30, stage: 'BLE SD window backpressure',
                 paceMs, nextPaceMs: this.fastPaceMs, mediaVersion: adaptive ? (compact ? 3 : 2) : 1,
@@ -486,7 +496,7 @@
                 timeoutMs, speedHoldWindows: this.fastLossHoldWindows,
                 timeoutOvershootMs: Math.max(0, Date.now() - timeoutDueAt),
                 offset, next: result.next, credits, received: result.parts.length,
-                elapsedMs: Date.now() - began, commandMs, notificationWaitMs,
+                elapsedMs: Date.now() - began, commandMs, notificationWaitMs, repairMs, repairedPackets,
                 payloadBytes: result.next - offset,
                 rateBytesPerSecond: Math.round((result.next - offset) * 1000 / Math.max(1, Date.now() - began)),
                 interrupted: !complete || short,

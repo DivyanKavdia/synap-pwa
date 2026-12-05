@@ -139,3 +139,45 @@ test('C3 SD 9ms headroom requires 64 clean windows and loss blocks further probi
  for(let i=0;i<100;i++)old.adaptWindow(true,false,10,110,true,true);
  assert.equal(old.fastPaceMs,10);
 });
+
+for (const scenario of [
+ {name:'two adjacent losses across cache boundary',length:11023,drops:[3840,4320]},
+ {name:'one lost packet in final partial window',length:1043,drops:[480]},
+ {name:'final short packet lost',length:1043,drops:[960]},
+ {name:'two losses in final partial window',length:1043,drops:[0,480]},
+ {name:'lost END plus interior packet',length:4800,drops:[3840],noEnd:true},
+]) test(`packed PCM repairs ${scenario.name} at the same pace`,async()=>{
+ const input=Uint8Array.from({length:scenario.length},(_,i)=>(i*23+i%11)&255);
+ const c=new Client({module:{id:2,mediaVersion:4},mediaFeatures:0x41});
+ c.fastCredits=10;c.fastPaceMs=10;
+ const stream=new EventTarget();c.subscribeStream=async()=>{c.stream=stream;};
+ const repairs=[],windows=[];const dropped=new Set();
+ const emit=(id,offset,bytes,kind)=>{
+  const packet=new Uint8Array(16+bytes.length),view=new DataView(packet.buffer);
+  packet[0]=0xcc;packet[1]=1;packet[2]=kind;view.setUint32(4,id,true);
+  view.setUint32(8,input.length,true);view.setUint32(12,offset,true);packet.set(bytes,16);
+  const event=new Event('characteristicvaluechanged');
+  Object.defineProperty(event,'target',{value:{value:view}});stream.dispatchEvent(event);
+ };
+ c._request=async(op,offset,path)=>{
+  if(op===3)return {total:input.length,sessionToken:99};
+  assert.equal(op,4);assert.equal(path,'/synap/test.WAV');repairs.push(offset);
+  return {total:input.length,offset,bytes:input.slice(offset,offset+480)};
+ };
+ c.sendOnly=async(op,offset,signal,id,path,credits,pace)=>{
+  assert.equal(op,31);assert.equal(pace,10);windows.push(offset);
+  for(let n=0;n<credits&&offset<input.length;n++){
+   const bytes=input.slice(offset,offset+480);
+   if(scenario.drops.includes(offset)&&!dropped.has(offset))dropped.add(offset);
+   else emit(id,offset,bytes,1);
+   offset+=bytes.length;
+  }
+  if(!scenario.noEnd)emit(id,offset,new Uint8Array(),2);
+ };
+ const blob=await c.file('/synap/test.WAV');
+ assert.deepEqual(new Uint8Array(await blob.arrayBuffer()),input);
+ assert.deepEqual(repairs,scenario.drops);assert.equal(c.fastPaceMs,10);
+ assert.equal(c.fastWindowFailures,0);assert.equal(c.fastLossHoldWindows,0);
+ assert.equal(blob.synapTransferEncoding,'original');
+ assert.equal(windows.length,Math.ceil(input.length/4800));
+});
