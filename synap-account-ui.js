@@ -74,15 +74,10 @@
     }
 
     function maybeProcessPending(session) {
-      var auto = el('autoProcessInput');
-      if (provider.value !== 'synap' || !session || !session.refreshToken || !auto || !auto.checked) return;
-      /* The processing button is the public seam into app.js's private FIFO
-         processor. Trigger it only after authentication succeeds; signed-out
-         recordings stay local and pending. */
-      root.setTimeout(function () {
-        var run = el('runQueueButton');
-        if (run) run.click();
-      }, 0);
+      // Authentication may resume user-authorized work, never synthesize a
+      // click on the action that grants transcription permission.
+      if (provider.value !== 'synap' || !session || !session.refreshToken) return;
+      root.SynapProcessingQueue?.resume?.();
     }
 
     function applyProvider() {

@@ -429,7 +429,7 @@
     llm.value = pr.llmModel;
     lang.value = pr.language;
     if (!localStorage.getItem('synap-ai-autoprocess-initialized')) {
-      auto.checked = true;
+      auto.checked = false;
       localStorage.setItem('synap-ai-autoprocess-initialized', '1');
     }
     const custom = document.getElementById('customEndpointFields'),

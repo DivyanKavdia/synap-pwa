@@ -193,7 +193,7 @@
   </div>
   <div id="librarySelectionBar" class="library-selection-bar" aria-label="Selected library actions" hidden>
     <div class="library-selection-summary"><label><input id="selectAllRecordings" type="checkbox" aria-describedby="librarySelectionHint"><span id="selectAllRecordingsLabel">Select all</span></label><strong id="librarySelectedCount" role="status">0 selected</strong></div>
-    <button id="processSelectedRecordings" type="button" aria-label="Process selected recordings" disabled>Process</button><button id="deleteSelectedRecordings" type="button" aria-label="Delete selected recordings" disabled>Delete</button>
+    <button id="processSelectedRecordings" type="button" aria-label="Transcribe selected recordings" disabled>Transcribe</button><button id="deleteSelectedRecordings" type="button" aria-label="Delete selected recordings" disabled>Delete</button>
     <p id="librarySelectionHint" class="sr-only">Select all includes every matching item across pages.</p>
   </div>
   <p id="libraryActionStatus" class="library-action-status" role="status" hidden></p>
@@ -267,7 +267,7 @@
         <div id="synapSignInButtonHost" class="synap-gsi-host" hidden></div><p id="synapAccountStatus" class="synap-account-status" role="status"></p>
         <details class="synap-connection settings-disclosure" id="synapConnectionDetails"><summary>Cloud connection</summary><div class="settings-row-body"><label><span>Backend URL</span><input id="synapBackendUrlInput" inputmode="url" autocomplete="off" placeholder="https://synap-backend-xxxx.a.run.app"></label><label><span>Google client ID</span><input id="synapClientIdInput" autocomplete="off" placeholder="xxxxx.apps.googleusercontent.com"></label><p class="settings-hint">Conversations are encrypted for your account.</p></div></details>
       </div>
-      <label class="settings-toggle-row"><span><strong>Create memories automatically</strong><small>Turn saved audio into summaries and actions.</small></span><input id="autoProcessInput" class="switch-input" type="checkbox" role="switch" aria-label="Create memories automatically"></label>
+      <label class="settings-toggle-row"><span><strong>Transcribe when ready</strong><small>Save or sync audio, then choose Transcribe in Memories. Applies to every device.</small></span><input id="autoProcessInput" hidden disabled class="switch-input" type="checkbox" role="switch" aria-label="Automatic transcription disabled"></label>
       <details class="settings-disclosure" id="settingsProcessingOptions"><summary>Processing options</summary><div class="settings-row-body">
         <label class="memory-provider"><span>Memory provider</span><select id="providerInput"><option value="synap">synap cloud · encrypted</option><option value="custom">Custom endpoints</option></select></label>
         <div class="processing-fields" id="customEndpointFields"><label><span>Transcription endpoint</span><input id="endpointInput"></label><label><span>Summary endpoint</span><input id="llmEndpointInput"></label><label><span id="apiKeyLabel">Custom access token</span><input id="tokenInput" type="password" aria-describedby="customEndpointHint"></label><p id="customEndpointHint" class="settings-hint">synap cloud uses your Google sign-in. Custom endpoints use a separate access token, which must be entered again after reloading.</p></div>
@@ -367,9 +367,9 @@
 <script src="ai-providers.js?v=1.0.0-maintenance1"></script>
 <script src="synap-backend.js?v=1.0.0-shell157-experimental-voice"></script>
 <script src="first-memory.js?v=1.0.0-compact-workspace1"></script>
-<script src="app.js?v=1.0.0-shell243-c3-sd-packed-pcm"></script>
+<script src="app.js?v=1.0.0-shell244-manual-transcription"></script>
 <script src="recording-notifications.js?v=1.0.0-background1"></script>
-<script src="enhancements.js?v=1.0.0-shell243-c3-sd-packed-pcm"></script>
+<script src="enhancements.js?v=1.0.0-shell244-manual-transcription"></script>
 <script src="processing-pipeline-ui.js?v=1.0.0-status-reconcile1"></script>
 <script src="memory-ui-fix.js?v=1.0.0-moments1"></script>
 <script src="synap-account-ui.js?v=1.0.0-compact-workspace1"></script>

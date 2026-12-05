@@ -470,3 +470,43 @@ test('a queued cloud cooldown does not inflate the old rate limit counter or blo
   assert(h.messages.some(m=>m.startsWith('Cloud processing queued.')));
   assert(!h.messages.some(m=>/failed|AI limit reached/.test(m)));
 });
+
+test('manual transcription blocks automatic resume for every device and legacy pending jobs', async () => {
+  const h=fixture({manualOnly:true,provider:()=> 'manual-fixture'});
+  h.jobs.splice(0,h.jobs.length,...['chakshu','c3','c3-sd','s3'].map((recordingId,i)=>({id:i+1,recordingId,kind:'consolidate',state:'pending'})));
+  let calls=0;
+  h.context.DKFIFOProcessor.registerProvider('manual-fixture',{process:async()=>{calls++;return {};}});
+  await h.queue.resume();
+  await h.queue.resume(); // reconnect/startup/window-ready may wake the queue
+  assert.equal(calls,0);
+  assert(h.jobs.every(j=>j.state==='pending'));
+  await h.queue.queueRecordings(['c3-sd']);await h.queue.settled;
+  assert.equal(calls,1);assert.equal(h.jobs[2].state,'done');
+  assert(h.jobs.filter(j=>j.recordingId!=='c3-sd').every(j=>j.state==='pending'));
+  await h.queue.resume();assert.equal(calls,1);
+});
+
+test('manual transcription authorizes all selected jobs durably and rejects unfinished captures', async () => {
+  const h=fixture({manualOnly:true,provider:()=> 'manual-fixture'});
+  h.store.get=async()=>({id:'r1',status:'recording',sealed:false});
+  await assert.rejects(h.queue.queueRecordings(['r1']),/Stop and save/);
+  assert.equal(h.jobs[0].manualRequested,undefined);
+  h.store.get=async()=>({id:'r1',status:'saved',sealed:true});
+  h.context.DKFIFOProcessor.registerProvider('manual-fixture',{process:async()=>({})});
+  await h.queue.queueRecordings(['r1']);await h.queue.settled;
+  assert.equal(h.jobs[0].manualRequested,true);
+  // Persisted permission survives a new processor; unselected jobs do not inherit it.
+  h.jobs[0].state='pending';h.jobs.push({id:2,recordingId:'r2',kind:'consolidate',state:'pending'});
+  const q=new h.context.DKFIFOProcessor(h.store,{manualOnly:true,provider:()=> 'manual-fixture',settings:h.queue.settings,locks:h.queue.locks});
+  await q.resume();assert.equal(h.jobs[0].state,'done');assert.equal(h.jobs[1].state,'pending');
+});
+
+test('sign-in resumes the gated scheduler without pressing an authorization button', async () => {
+  const source=fs.readFileSync(path.join(__dirname,'../synap-account-ui.js'),'utf8');
+  const body=source.slice(source.indexOf('    function maybeProcessPending(session) {'),source.indexOf('    function applyProvider()'));
+  let resumed=0;
+  const context={provider:{value:'synap'},root:{SynapProcessingQueue:{resume(){resumed++;}},setTimeout(fn){fn();}},el(){return {checked:true,click(){assert.fail('automatic sign-in authorized a recording');}};}};
+  vm.runInNewContext(body+'; maybeProcessPending({refreshToken:"fixture"});',context);
+  assert.equal(resumed,1);
+  assert.match(fs.readFileSync(path.join(__dirname,'../app.js'),'utf8'),/manualOnly:true/);
+});

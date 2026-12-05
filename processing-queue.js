@@ -33,6 +33,7 @@
         onDiagnostic = () => {},
         now = () => Date.now(),
         canRun = () => true,
+        manualOnly = false,
         provider = () => root.SynapAIProviders?.readPrefs().provider || 'custom',
       } = {},
     ) {
@@ -49,6 +50,7 @@
       this.controllers = new Map();
       this.timer = null;
       this.canRun = canRun;
+      this.manualOnly = manualOnly;
       this.provider = provider;
       this.recordingScope = null;
       this.settled = Promise.resolve();
@@ -79,6 +81,7 @@
     async retry() {
       const jobs = (await this.store.all('jobs')).sort((a, b) => a.id - b.id),
         job = jobs.find((j) => j.state === 'failed') || jobs.find((j) => j.state !== 'done');
+      if (job && this.manualOnly) return this.queueRecordings([job.recordingId]);
       if (job)
         await this.store.patchJob(job.id, {
           state: 'pending',
@@ -121,12 +124,22 @@
       const ids = [...new Set((recordingIds || []).map(String).filter(Boolean))];
       if (!ids.length) return 0;
       await this.pause();
-      for (const id of ids) await this.prepareRecordingRetry(id);
+      for (const id of ids) {
+        if (this.manualOnly) {
+          const recording = await this.store.get('recordings', id);
+          if (!recording || recording.localOnly || recording.status === 'recording' || recording.sealed === false)
+            throw new Error('Stop and save the recording before choosing Transcribe.');
+          for (const job of await this.store.all('jobs', 'recording', id))
+            await this.store.patchJob(job.id, { manualRequested: true });
+        }
+        await this.prepareRecordingRetry(id);
+      }
       this.onChange('Queued ' + ids.length + ' selected recording' + (ids.length === 1 ? '' : 's'));
       void this.resume(ids);
       return ids.length;
     }
     async execute(job, config, url) {
+      if (this.manualOnly && job.manualRequested !== true) return;
       await this.store.patchJob(job.id, { state: 'running', startedAt: this.now() });
       emitState(job, 'running');
       let saved;
@@ -246,6 +259,10 @@
             const skipped = new Set(excluded);
             while (true) {
               const selected = await this.store.nextRunnable(this.now(), skipped, this.recordingScope);
+              if (selected.job && this.manualOnly && selected.job.manualRequested !== true) {
+                skipped.add(selected.job.recordingId);
+                continue;
+              }
               if (!selected.job || this.cooldownUntil(config) <= this.now() ||
                   adapter?.canRunDuringCooldown?.(selected.job)) return selected;
               skipped.add(selected.job.recordingId);
@@ -289,11 +306,7 @@
                 this.timer = setTimeout(() => this.run(), cooldown + 20);
                 return;
               }
-              const selected = await this.store.nextRunnable(
-                this.now(),
-                new Set(),
-                this.recordingScope,
-              );
+              const selected = await selectRunnable(new Set());
               if (selected.job) {
                 continue;
               } else if (selected.wakeAt > this.now()) {
@@ -309,7 +322,7 @@
                 );
                 return;
               } else {
-                this.onChange('Queue complete');
+                this.onChange(this.manualOnly ? 'Saved audio is ready. Choose Transcribe on a recording to begin.' : 'Queue complete');
                 return;
               }
             }

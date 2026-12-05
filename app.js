@@ -5,7 +5,7 @@
 
   const APP_VERSION = "1.0.0";
   const APP_REVISION = "1.0.0-audio6";
-  const APP_SHELL_REVISION = "1.0.0-shell243-c3-sd-packed-pcm";
+  const APP_SHELL_REVISION = "1.0.0-shell244-manual-transcription";
   let deviceAssociation = null;
   let deviceIdentityMessage = "Not connected";
   const PROTOCOL_VERSION = 0x02;
@@ -2336,7 +2336,7 @@
         const qualityWarning = globalThis.SynapAudioQuality?.describe(saved?.audioQuality)[0];
         toast(gaps ? "Recording saved with " + gaps.label + ". Some audio was not received."
           : qualityWarning ? "Recording saved. " + qualityWarning
-          : saved?.durationMs ? "Recording saved; processing jobs queued" : "No complete frames received; partial chunks retained", gaps || qualityWarning ? "error" : undefined);
+          : saved?.durationMs ? "Recording saved. Choose Transcribe to create a memory." : "No complete frames received; partial chunks retained", gaps || qualityWarning ? "error" : undefined);
         currentRecordingId = null;unsavedAudio = false;
         resetCollector();await renderRecordings();
         ui.queueStatus.textContent = "Ready to process";
@@ -3636,7 +3636,7 @@
     );
 
     const transcribeButton =
-      makeActionButton("Process recording", function () { return globalThis.SynapLibraryTools.processIds([recording.id]); });
+      makeActionButton("Transcribe", function () { return globalThis.SynapLibraryTools.processIds([recording.id]); });
     actions.appendChild(transcribeButton);
 
     actions.appendChild(
@@ -3787,7 +3787,7 @@
       settings = {
         endpoint: stored.endpoint || "",
         llmEndpoint: stored.llmEndpoint || "",
-        autoProcess: stored.autoProcess === true,
+        autoProcess: false,
         token: "",
         wakeLock: stored.wakeLock !== false
       };
@@ -3828,7 +3828,7 @@
     settings = {
       endpoint: endpoint,
       llmEndpoint: llmEndpoint,
-      autoProcess: ui.autoProcessInput.checked,
+      autoProcess: false,
       token: ui.tokenInput.value.trim(),
       wakeLock: ui.wakeLockInput.checked
     };
@@ -4918,7 +4918,7 @@
     globalThis.SynapMoments?.configure({store:journal,context:()=>({active:recordingConfirmed&&appState==='recording'&&!recordingReconnectPending,recordingId:currentRecordingId,offsetMs:journal.timelineOffsetMs(currentRecordingId)})});
     const recovered = await journal.recover();
     ui.appVersion.textContent = APP_VERSION;
-    processor = new globalThis.DKFIFOProcessor(journal, {settings:()=>settings,canRun:()=>!firmwareBusy&&!libraryMutationActive&&document.visibilityState==="visible",onDiagnostic:log,onChange:function (message) {
+    processor = new globalThis.DKFIFOProcessor(journal, {settings:()=>settings,manualOnly:true,canRun:()=>!firmwareBusy&&!libraryMutationActive&&document.visibilityState==="visible",onDiagnostic:log,onChange:function (message) {
       ui.queueStatus.textContent=message;log("FIFO",message);
       if (message === "Queue complete") renderRecordings();
     }});
@@ -4970,7 +4970,7 @@
       }
     }
 
-    if (settings.autoProcess) processor.resume();
+    processor.resume();
     await recoverRememberedConnection("page-load", true);
   }
 
