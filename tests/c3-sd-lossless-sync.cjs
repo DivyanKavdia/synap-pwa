@@ -146,6 +146,10 @@ for (const scenario of [
  {name:'final short packet lost',length:1043,drops:[960]},
  {name:'two losses in final partial window',length:1043,drops:[0,480]},
  {name:'lost END plus interior packet',length:4800,drops:[3840],noEnd:true},
+ {name:'lost END plus final packet',length:4800,drops:[4320],noEnd:true},
+ {name:'lost END plus final partial packet',length:1043,drops:[960],noEnd:true},
+ {name:'three lost packets with explicit END',length:11023,drops:[960,1920,4320]},
+ {name:'four lost packets with explicit END',length:11023,drops:[0,480,1920,4320]},
 ]) test(`packed PCM repairs ${scenario.name} at the same pace`,async()=>{
  const input=Uint8Array.from({length:scenario.length},(_,i)=>(i*23+i%11)&255);
  const c=new Client({module:{id:2,mediaVersion:4},mediaFeatures:0x41});
