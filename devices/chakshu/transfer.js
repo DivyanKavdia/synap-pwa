@@ -405,7 +405,7 @@
       const began = Date.now();
       const id = nextRequestId(this.context),
         window = new MediaWindow(id, offset, total, fast ? 12 : 8, Boolean(path), compressed);
-      let timer, finish, fail;
+      let timer, idleTimer, finish, fail;
       let commandMs = 0, notificationWaitMs = 0, repairMs = 0, repairedPackets = 0, prefetched = false;
       const done = new Promise((resolve, reject) => {
         finish = resolve;
@@ -415,6 +415,25 @@
       // Attach first and consume rejection immediately; always retain the write's
       // native queue ownership until it settles.
       done.catch(() => {});
+      // Media-v4 packs full 480-byte packets across cache boundaries. A nearly
+      // complete aligned window can recover a missing tail or END without
+      // waiting for the full watchdog; never infer boundaries for older tracks.
+      const expectedEnd = Math.min(total, offset + credits * 480);
+      const packedNearComplete = () => {
+        if (!this.fasterPcmRamp || !compact || window.ended || !window.chunks.size) return false;
+        const expectedPackets = Math.ceil((expectedEnd - offset) / 480);
+        if (window.chunks.size < Math.max(1, expectedPackets - 2)) return false;
+        return Array.from(window.chunks).every(([start, bytes]) =>
+          start >= offset && start < expectedEnd && (start - offset) % 480 === 0 &&
+          bytes.length === Math.min(480, expectedEnd - start));
+      };
+      const armIdle = () => {
+        clearTimeout(idleTimer);
+        if (root.document?.visibilityState === 'visible' && packedNearComplete())
+          idleTimer = setTimeout(() => {
+            if (root.document?.visibilityState === 'visible' && packedNearComplete()) finish();
+          }, 400);
+      };
       const receive = (event) => {
         try {
           if (!window.accept(event.target.value)) return;
@@ -426,6 +445,7 @@
             prefetch(window.contiguous().next);
           }
           if (window.ended || ((fast || compressed) && window.creditComplete(credits))) finish();
+          else armIdle();
         } catch (error) {
           fail(error);
         }
@@ -451,19 +471,23 @@
         timer = setTimeout(finish, timeoutMs);
         await done;
         notificationWaitMs = Date.now() - notificationsStarted;
-        // Recover at most two isolated lost packets without throwing away
+        // Recover bounded missing packets without throwing away
         // later received chunks or reducing the connection's established pace.
         // Opcode4 is the existing explicit-path, read-only single-packet read.
         // A final partial window grants fewer than `credits` packets. Count
         // missing BYTES in its known range, not unused credits. If END itself
         // was lost, later received offsets can still bound an interior gap.
-        const knownEnd = window.endOffset ?? Math.max(offset,
-          ...Array.from(window.chunks, ([start, bytes]) => start + bytes.length));
+        const inferredEnd = packedNearComplete() && root.document?.visibilityState !== 'hidden';
+        const knownEnd = window.endOffset ?? (inferredEnd ? expectedEnd : Math.max(offset,
+          ...Array.from(window.chunks, ([start, bytes]) => start + bytes.length)));
         const missingBytes = knownEnd - offset -
           Array.from(window.chunks.values()).reduce((sum, bytes) => sum + bytes.length, 0);
-        if (this.fasterPcmRamp && compact && missingBytes > 0 && missingBytes <= 960) {
+        // An explicit END bounds up to four missing packets. With no END,
+        // limit inference to the near-complete, packed v4 case above.
+        const repairLimit = window.endOffset !== undefined ? 4 : 2;
+        if (this.fasterPcmRamp && compact && missingBytes > 0 && missingBytes <= repairLimit * 480) {
           const repairStarted = Date.now();
-          for (let retry = 0; retry < 2; retry++) {
+          for (let retry = 0; retry < repairLimit; retry++) {
             const gap = window.contiguous().next;
             if (gap >= knownEnd) break;
             const reply = await this._request(4, gap, path, signal);
@@ -479,7 +503,8 @@
         }
         const result = window.contiguous();
         if (fast) {
-          const complete = ((window.ended && (!this.fasterPcmRamp || result.next === window.endOffset)) || window.creditComplete(credits)) &&
+          const complete = ((window.ended && (!this.fasterPcmRamp || result.next === window.endOffset)) ||
+            (inferredEnd && result.next === expectedEnd) || window.creditComplete(credits)) &&
             result.parts.length === window.chunks.size;
           const short = result.next < total && result.parts.length < credits;
           // Missing offsets immediately restore 15ms; three consecutive
@@ -506,6 +531,7 @@
         return { ...result, compressed: compressed && Boolean(window.receivedCompressed) };
       } finally {
         clearTimeout(timer);
+        clearTimeout(idleTimer);
         this.stream.removeEventListener('characteristicvaluechanged', receive);
         signal?.removeEventListener('abort', abort);
         root.removeEventListener?.('synap-gatt-disconnected', disconnect);
